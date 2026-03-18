@@ -1,0 +1,78 @@
+<div class="viewer-container">
+  <header class="toolbar">
+    <h1 class="title">Generic Viewer Tester</h1>
+
+    <div class="controls">
+      <div class="control-group url-group">
+        <label for="modelUrl">Model URL</label>
+        <div class="input-row">
+          <input
+            id="modelUrl"
+            type="text"
+            [(ngModel)]="modelUrl"
+            placeholder="https://example.com/model.stl"
+            (keyup.enter)="loadFromUrl()"
+          />
+          <button class="btn btn-primary" (click)="loadFromUrl()" [disabled]="!modelUrl.trim()">
+            Load URL
+          </button>
+        </div>
+      </div>
+
+      <div class="control-group upload-group">
+        <label>Upload File</label>
+        <div class="input-row">
+          <label class="btn btn-secondary file-label" for="fileInput">
+            Choose .stl / .ply
+          </label>
+          <input
+            id="fileInput"
+            type="file"
+            accept=".stl,.ply"
+            (change)="onFileSelected($event)"
+            hidden
+          />
+          @if (uploadedFileName) {
+            <span class="file-name">{{ uploadedFileName }}</span>
+          }
+        </div>
+      </div>
+
+      <div class="control-group sample-group">
+        <label>Samples</label>
+        <div class="input-row">
+          @for (sample of sampleFiles; track sample.path) {
+            <button class="btn btn-accent" (click)="loadSample(sample.path)">
+              {{ sample.label }}
+            </button>
+          }
+          <button class="btn btn-secondary" (click)="loadSampleZipUrl()">
+            Sample ZIP URL
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  @if (zipModelChoices.length > 0) {
+    <div class="zip-choice-bar">
+      <span class="zip-choice-label">ZIP contains multiple model formats. Choose one:</span>
+      <div class="zip-choice-buttons">
+        @for (file of zipModelChoices; track file.name) {
+          <button class="btn btn-accent" (click)="selectZipModel(file)">
+            {{ file.name }}
+          </button>
+        }
+      </div>
+    </div>
+  }
+
+  <div class="iframe-wrapper">
+    <iframe
+      #viewerFrame
+      [src]="viewerSrc"
+      allowfullscreen
+      title="3D Model Viewer"
+    ></iframe>
+  </div>
+</div>

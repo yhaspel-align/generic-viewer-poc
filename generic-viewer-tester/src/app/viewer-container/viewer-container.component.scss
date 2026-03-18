@@ -1,0 +1,177 @@
+$bg-dark: #0f0f1a;
+$bg-toolbar: #1a1a2e;
+$bg-input: #16213e;
+$accent: #6c63ff;
+$accent-hover: #5a52d5;
+$text-primary: #e0e0e0;
+$text-secondary: #a0a0b0;
+$border-color: #2a2a4a;
+$success: #00c897;
+$success-hover: #00a87d;
+
+:host {
+  display: block;
+  width: 100%;
+  height: 100vh;
+  background: $bg-dark;
+}
+
+.viewer-container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.toolbar {
+  background: $bg-toolbar;
+  border-bottom: 1px solid $border-color;
+  padding: 0.75rem 1.25rem;
+  flex-shrink: 0;
+}
+
+.title {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: $text-primary;
+  margin: 0 0 0.6rem 0;
+  letter-spacing: 0.02em;
+}
+
+.controls {
+  display: flex;
+  gap: 1.5rem;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+
+.control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+
+  label {
+    font-size: 0.7rem;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: $text-secondary;
+  }
+}
+
+.url-group {
+  flex: 1;
+  min-width: 280px;
+}
+
+.input-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+input[type="text"] {
+  flex: 1;
+  padding: 0.5rem 0.75rem;
+  background: $bg-input;
+  border: 1px solid $border-color;
+  border-radius: 6px;
+  color: $text-primary;
+  font-size: 0.85rem;
+  outline: none;
+  transition: border-color 0.2s;
+
+  &::placeholder {
+    color: $text-secondary;
+    opacity: 0.6;
+  }
+
+  &:focus {
+    border-color: $accent;
+  }
+}
+
+.btn {
+  padding: 0.5rem 1rem;
+  border: none;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.2s, opacity 0.2s;
+  white-space: nowrap;
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+}
+
+.btn-primary {
+  background: $accent;
+  color: white;
+  &:hover:not(:disabled) { background: $accent-hover; }
+}
+
+.btn-secondary {
+  background: $bg-input;
+  color: $text-primary;
+  border: 1px solid $border-color;
+  cursor: pointer;
+  &:hover { border-color: $accent; }
+}
+
+.btn-accent {
+  background: $success;
+  color: white;
+  &:hover { background: $success-hover; }
+}
+
+.file-label {
+  display: inline-flex;
+  align-items: center;
+}
+
+.file-name {
+  font-size: 0.78rem;
+  color: $text-secondary;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zip-choice-bar {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.6rem 1.25rem;
+  background: $bg-input;
+  border-bottom: 1px solid $border-color;
+  flex-shrink: 0;
+}
+
+.zip-choice-label {
+  font-size: 0.82rem;
+  color: $text-secondary;
+  white-space: nowrap;
+}
+
+.zip-choice-buttons {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.iframe-wrapper {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+
+  iframe {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: none;
+  }
+}

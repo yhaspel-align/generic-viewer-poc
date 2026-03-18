@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>3D Viewer</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #1a1a2e; }
+    #viewer { width: 100%; height: 100%; }
+    #drop-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(26, 26, 46, 0.85);
+      z-index: 1000;
+      align-items: center;
+      justify-content: center;
+      font-family: system-ui, -apple-system, sans-serif;
+      color: #e0e0e0;
+      font-size: 1.4rem;
+      border: 3px dashed #6c63ff;
+    }
+    #status-bar {
+      display: none;
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 999;
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 0.85rem;
+      padding: 0.5rem 1rem;
+      text-align: center;
+      transition: opacity 0.3s;
+    }
+    #status-bar.loading {
+      display: block;
+      background: rgba(108, 99, 255, 0.9);
+      color: white;
+    }
+    #status-bar.error {
+      display: block;
+      background: rgba(220, 53, 69, 0.9);
+      color: white;
+    }
+    #status-bar.success {
+      display: block;
+      background: rgba(0, 200, 151, 0.9);
+      color: white;
+    }
+    .spinner {
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      border: 2px solid rgba(255, 255, 255, 0.3);
+      border-top-color: white;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      margin-right: 8px;
+      vertical-align: middle;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div id="viewer"></div>
+  <div id="drop-overlay">Drop STL or PLY file here</div>
+  <div id="status-bar"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/online-3d-viewer@0.18.0/build/engine/o3dv.min.js"></script>
+  <script>
+    (function () {
+      var viewer = null;
+      var statusBar = document.getElementById('status-bar');
+      var statusTimeout = null;
+
+      var PLY_TYPE_SIZES = {
+        'char': 1, 'int8': 1, 'uchar': 1, 'uint8': 1,
+        'short': 2, 'int16': 2, 'ushort': 2, 'uint16': 2,
+        'int': 4, 'int32': 4, 'uint': 4, 'uint32': 4, 'float': 4, 'float32': 4,
+        'double': 8, 'float64': 8
+      };
+
+      /**
+       * Strips non-standard scalar face properties (e.g. "property int object")
+       * from binary PLY files so O3DV can parse them correctly.
+       */
+      function preprocessPlyBuffer(arrayBuffer) {
+        var bytes = new Uint8Array(arrayBuffer);
+        var maxSearch = Math.min(bytes.length, 8192);
+        var headerStr = '';
+        for (var i = 0; i < maxSearch; i++) {
+          headerStr += String.fromCharCode(bytes[i]);
+        }
+
+        var endMarker = 'end_header\n';
+        var headerEndPos = headerStr.indexOf(endMarker);
+        if (headerEndPos >= 0) {
+          headerEndPos += endMarker.length;
+        } else {
+          endMarker = 'end_header\r\n';
+          headerEndPos = headerStr.indexOf(endMarker);
+          if (headerEndPos >= 0) {
+            headerEndPos += endMarker.length;
+          } else {
+            return arrayBuffer;
+          }
+        }
+
+        var header = headerStr.substring(0, headerEndPos);
+        var littleEndian = header.indexOf('format binary_little_endian') >= 0;
+        var bigEndian = header.indexOf('format binary_big_endian') >= 0;
+        if (!littleEndian && !bigEndian) return arrayBuffer;
+
+        var lines = header.split(/\r?\n/);
+        var elements = [];
+        var currentElement = null;
+
+        for (var i = 0; i < lines.length; i++) {
+          var line = lines[i].trim();
+          if (line.startsWith('element ')) {
+            var parts = line.split(/\s+/);
+            currentElement = { name: parts[1], count: parseInt(parts[2]), properties: [] };
+            elements.push(currentElement);
+          } else if (line.startsWith('property ') && currentElement) {
+            var parts = line.split(/\s+/);
+            if (parts[1] === 'list') {
+              currentElement.properties.push({ type: 'list', countType: parts[2], valueType: parts[3], name: parts[4] });
+            } else {
+              currentElement.properties.push({ type: 'scalar', dataType: parts[1], name: parts[2] });
+            }
+          }
+        }
+
+        var faceIdx = -1;
+        for (var i = 0; i < elements.length; i++) {
+          if (elements[i].name === 'face') { faceIdx = i; break; }
+        }
+        if (faceIdx === -1) return arrayBuffer;
+
+        var face = elements[faceIdx];
+        var hasExtraScalars = false;
+        for (var i = 0; i < face.properties.length; i++) {
+          if (face.properties[i].type === 'scalar') { hasExtraScalars = true; break; }
+        }
+        if (!hasExtraScalars) return arrayBuffer;
+
+        var dataOffset = headerEndPos;
+        for (var i = 0; i < faceIdx; i++) {
+          var elemSize = 0;
+          for (var j = 0; j < elements[i].properties.length; j++) {
+            if (elements[i].properties[j].type === 'list') return arrayBuffer;
+            elemSize += PLY_TYPE_SIZES[elements[i].properties[j].dataType] || 0;
+          }
+          dataOffset += elemSize * elements[i].count;
+        }
+
+        var faceDataOffset = dataOffset;
+        var readPos = faceDataOffset;
+        var dataView = new DataView(arrayBuffer);
+        var newFaceChunks = [];
+        var totalChunkSize = 0;
+
+        for (var f = 0; f < face.count; f++) {
+          for (var p = 0; p < face.properties.length; p++) {
+            var prop = face.properties[p];
+            if (prop.type === 'scalar') {
+              readPos += PLY_TYPE_SIZES[prop.dataType] || 0;
+            } else {
+              var countSize = PLY_TYPE_SIZES[prop.countType];
+              var valueSize = PLY_TYPE_SIZES[prop.valueType];
+              var count;
+              if (countSize === 1) count = bytes[readPos];
+              else if (countSize === 2) count = dataView.getUint16(readPos, littleEndian);
+              else count = dataView.getUint32(readPos, littleEndian);
+
+              var listBytes = countSize + count * valueSize;
+              newFaceChunks.push({ offset: readPos, length: listBytes });
+              totalChunkSize += listBytes;
+              readPos += listBytes;
+            }
+          }
+        }
+
+        var afterFaceOffset = readPos;
+        var afterFaceSize = bytes.length - afterFaceOffset;
+
+        var newHeaderLines = [];
+        var inFace = false;
+        for (var i = 0; i < lines.length; i++) {
+          var line = lines[i].trim();
+          if (line === '') continue;
+          if (line.startsWith('element ')) {
+            inFace = line.startsWith('element face');
+          }
+          if (inFace && line.startsWith('property ') && !line.startsWith('property list ')) {
+            continue;
+          }
+          newHeaderLines.push(line);
+        }
+        var newHeader = newHeaderLines.join('\n') + '\n';
+        var newHeaderBytes = new TextEncoder().encode(newHeader);
+
+        var preFaceSize = faceDataOffset - headerEndPos;
+        var totalSize = newHeaderBytes.length + preFaceSize + totalChunkSize + afterFaceSize;
+        var newBuffer = new ArrayBuffer(totalSize);
+        var newBytes = new Uint8Array(newBuffer);
+        var writePos = 0;
+
+        newBytes.set(newHeaderBytes, writePos);
+        writePos += newHeaderBytes.length;
+
+        newBytes.set(new Uint8Array(arrayBuffer, headerEndPos, preFaceSize), writePos);
+        writePos += preFaceSize;
+
+        for (var i = 0; i < newFaceChunks.length; i++) {
+          newBytes.set(new Uint8Array(arrayBuffer, newFaceChunks[i].offset, newFaceChunks[i].length), writePos);
+          writePos += newFaceChunks[i].length;
+        }
+
+        if (afterFaceSize > 0) {
+          newBytes.set(new Uint8Array(arrayBuffer, afterFaceOffset, afterFaceSize), writePos);
+        }
+
+        console.log('PLY preprocessed: stripped extra face scalar properties');
+        return newBuffer;
+      }
+
+      function setStatus(type, message) {
+        if (statusTimeout) clearTimeout(statusTimeout);
+        statusBar.className = type;
+        statusBar.innerHTML = (type === 'loading' ? '<span class="spinner"></span>' : '') + message;
+        if (type === 'success') {
+          statusTimeout = setTimeout(function () {
+            statusBar.style.display = 'none';
+          }, 3000);
+        }
+      }
+
+      function extractFileName(url) {
+        try {
+          var pathname = new URL(url).pathname;
+          return pathname.substring(pathname.lastIndexOf('/') + 1);
+        } catch (e) {
+          return url.substring(url.lastIndexOf('/') + 1);
+        }
+      }
+
+      function ensureViewer() {
+        if (viewer) {
+          viewer.Destroy();
+          document.getElementById('viewer').innerHTML = '';
+          viewer = null;
+        }
+        var parentDiv = document.getElementById('viewer');
+        viewer = new OV.EmbeddedViewer(parentDiv, {
+          backgroundColor: new OV.RGBAColor(26, 26, 46, 255),
+          defaultColor: new OV.RGBColor(180, 180, 200),
+          edgeSettings: new OV.EdgeSettings(false, new OV.RGBColor(0, 0, 0), 1),
+          onModelLoaded: function () {
+            setStatus('success', 'Model loaded successfully');
+            notifyParent('loaded');
+          },
+          onModelLoadFailed: function (event) {
+            var msg = (event && event.message) ? event.message : 'Unknown error';
+            setStatus('error', 'Failed to load model: ' + msg);
+            console.error('Model load failed:', event);
+            notifyParent('error', msg);
+          }
+        });
+        return viewer;
+      }
+
+      function notifyParent(type, detail) {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({ source: 'viewer', type: type, detail: detail || '' }, '*');
+        }
+      }
+
+      function loadFromArrayBuffer(arrayBuffer, fileName) {
+        if (fileName.toLowerCase().endsWith('.ply')) {
+          try {
+            arrayBuffer = preprocessPlyBuffer(arrayBuffer);
+          } catch (e) {
+            console.warn('PLY preprocessing failed, using original:', e);
+          }
+        }
+        ensureViewer();
+        setStatus('loading', 'Loading ' + fileName + '...');
+        var file = new File([arrayBuffer], fileName);
+        viewer.LoadModelFromFileList([file]);
+      }
+
+      function loadFromUrl(url) {
+        var fileName = extractFileName(url);
+        setStatus('loading', 'Fetching ' + fileName + '...');
+        fetch(url)
+          .then(function (response) {
+            if (!response.ok) {
+              throw new Error('HTTP ' + response.status + ' ' + response.statusText);
+            }
+            return response.arrayBuffer();
+          })
+          .then(function (buffer) {
+            loadFromArrayBuffer(buffer, fileName);
+          })
+          .catch(function (err) {
+            setStatus('error', 'Failed to fetch: ' + err.message);
+            console.error('Fetch error:', err);
+            notifyParent('error', err.message);
+          });
+      }
+
+      window.addEventListener('message', function (event) {
+        if (!event.data || !event.data.type) return;
+
+        if (event.data.type === 'loadUrl') {
+          loadFromUrl(event.data.url);
+        } else if (event.data.type === 'loadFile') {
+          loadFromArrayBuffer(event.data.data, event.data.name);
+        }
+      });
+
+      // Drag and drop support
+      var dropOverlay = document.getElementById('drop-overlay');
+
+      document.addEventListener('dragover', function (e) {
+        e.preventDefault();
+        dropOverlay.style.display = 'flex';
+      });
+
+      document.addEventListener('dragleave', function (e) {
+        if (e.relatedTarget === null) {
+          dropOverlay.style.display = 'none';
+        }
+      });
+
+      document.addEventListener('drop', function (e) {
+        e.preventDefault();
+        dropOverlay.style.display = 'none';
+        var files = e.dataTransfer.files;
+        if (files.length > 0) {
+          var file = files[0];
+          if (file.name.toLowerCase().endsWith('.ply')) {
+            setStatus('loading', 'Loading ' + file.name + '...');
+            var reader = new FileReader();
+            reader.onload = function () {
+              loadFromArrayBuffer(reader.result, file.name);
+            };
+            reader.readAsArrayBuffer(file);
+          } else {
+            ensureViewer();
+            setStatus('loading', 'Loading ' + file.name + '...');
+            viewer.LoadModelFromFileList(Array.from(files));
+          }
+        }
+      });
+
+      // Signal to parent that viewer is ready
+      window.addEventListener('DOMContentLoaded', function () {
+        notifyParent('ready');
+      });
+    })();
+  </script>
+</body>
+</html>
